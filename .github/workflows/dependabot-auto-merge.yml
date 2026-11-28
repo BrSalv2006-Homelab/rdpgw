@@ -70,7 +70,7 @@ jobs:
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
+          username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract Docker metadata
@@ -81,6 +81,7 @@ jobs:
           images: ghcr.io/brsalv2006-homelab/rdpgw
           tags: |
             type=raw,value=latest
+            type=sha,prefix=sha-
 
       - name: Build and push ARM64 image to GHCR
         uses: docker/build-push-action@v7

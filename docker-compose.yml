@@ -10,7 +10,7 @@ services:
     labels:
       caddy: http://rdpgw.example.com
       caddy.reverse_proxy: "host.docker.internal:8101"
-      caddy.reverse_proxy.header_up: "X-Real-IP {http.request.header.CF-Connecting-IP}"
+      caddy.reverse_proxy.header_up: "X-Forwarded-For {http.request.header.CF-Connecting-IP}"
       homepage.group: "Core Infrastructure"
       homepage.name: "RDP Gateway"
       homepage.icon: "mdi-remote-desktop"

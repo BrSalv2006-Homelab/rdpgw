@@ -38,7 +38,9 @@ jobs:
 
     steps:
     - name: Install pam-devel
-      run: sudo apt-get -y install libpam-dev
+      run: |
+        sudo apt-get update
+        sudo apt-get -y install libpam-dev
 
     - name: Checkout repository
       uses: actions/checkout@v7

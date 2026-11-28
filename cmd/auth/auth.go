@@ -67,10 +67,8 @@ func (s *AuthServiceImpl) Authenticate(ctx context.Context, message *auth.UserPa
 		return r, err
 	}
 	defer func() {
-		err := t.End()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "end: %v\n", err)
-			os.Exit(1)
+		if err := t.End(); err != nil {
+			log.Printf("Error ending PAM transaction for user %s: %v", message.Username, err)
 		}
 	}()
 	if err = t.Authenticate(0); err != nil {

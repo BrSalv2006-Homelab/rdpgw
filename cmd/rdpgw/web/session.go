@@ -1,11 +1,13 @@
 package web
 
 import (
+	"fmt"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/gorilla/sessions"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 )
 
 const (
@@ -35,11 +37,16 @@ func InitStore(sessionKey []byte, encryptionKey []byte, storeType string, maxLen
 		}
 		log.Printf("Setting maximum session storage to %d bytes", maxLength)
 		fs.MaxLength(maxLength)
+		fs.Options.HttpOnly = true
+		fs.Options.SameSite = http.SameSiteLaxMode
 
 		sessionStore = fs
 	} else {
 		log.Println("Cookies are used as session storage")
-		sessionStore = sessions.NewCookieStore(sessionKey, encryptionKey)
+		cs := sessions.NewCookieStore(sessionKey, encryptionKey)
+		cs.Options.HttpOnly = true
+		cs.Options.SameSite = http.SameSiteLaxMode
+		sessionStore = cs
 	}
 }
 
@@ -60,10 +67,15 @@ func GetSessionIdentity(r *http.Request) (identity.Identity, error) {
 	idData := s.Values[identityKey]
 	if idData == nil {
 		return nil, nil
-
+	}
+	raw, ok := idData.([]byte)
+	if !ok {
+		return nil, fmt.Errorf("invalid session identity payload")
 	}
 	id := identity.NewUser()
-	id.Unmarshal(idData.([]byte))
+	if err := id.Unmarshal(raw); err != nil {
+		return nil, err
+	}
 	return id, nil
 }
 
@@ -73,6 +85,11 @@ func SaveSessionIdentity(r *http.Request, w http.ResponseWriter, id identity.Ide
 		return err
 	}
 	session.Options.MaxAge = MaxAge
+	session.Options.HttpOnly = true
+	session.Options.SameSite = http.SameSiteLaxMode
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		session.Options.Secure = true
+	}
 
 	idData, err := id.Marshal()
 	if err != nil {

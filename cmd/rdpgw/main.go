@@ -165,9 +165,10 @@ func main() {
 			cert, err := tls.LoadX509KeyPair(conf.Server.CertFile, conf.Server.KeyFile)
 			if err != nil {
 				log.Printf("Cannot load certfile or keyfile (%s) falling back to acme", err)
+			} else {
+				cfg.Certificates = append(cfg.Certificates, cert)
+				tlsConfigured = true
 			}
-			cfg.Certificates = append(cfg.Certificates, cert)
-			tlsConfigured = true
 		}
 
 		if !tlsConfigured {
