@@ -1,0 +1,11 @@
+.git
+.github
+*.md
+docs
+docker-compose*.yml
+*.env*
+rdpgw.yaml
+rdpgw.yaml.example
+default.rdp
+dev/docker/Dockerfile
+dev/docker-distroless
