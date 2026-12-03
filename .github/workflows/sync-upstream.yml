@@ -1,0 +1,71 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        id: fetch
+        run: |
+          git remote add upstream https://github.com/bolkedebruin/rdpgw.git
+          git fetch upstream master
+          BEHIND=$(git rev-list --count HEAD..upstream/master)
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "Commits behind upstream/master: $BEHIND"
+
+      - name: Merge upstream/master
+        if: steps.fetch.outputs.behind != '0'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git merge upstream/master --no-edit; then
+            echo "::error::Merge conflict detected when syncing bolkedebruin/rdpgw:master into main. Please resolve conflicts manually."
+            git merge --abort
+            exit 1
+          fi
+
+      - name: Set up Go
+        if: steps.fetch.outputs.behind != '0'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install PAM headers and run unit tests
+        if: steps.fetch.outputs.behind != '0'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpam0g-dev
+          go test ./...
+
+      - name: Push synced main
+        if: steps.fetch.outputs.behind != '0'
+        run: |
+          if ! git push origin main; then
+            echo "::error::Failed to push synced main. If upstream modified .github/workflows/*, GITHUB_TOKEN cannot push workflow changes and you will need to sync manually."
+            exit 1
+          fi
+
+      - name: Trigger Docker publish
+        if: steps.fetch.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run docker-publish.yml --ref main
