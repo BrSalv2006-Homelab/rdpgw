@@ -60,12 +60,15 @@ temp/
 logs/
 
 # Configuration files (may contain secrets)
+rdpgw.yaml
 config.yaml
 config.yml
 *.env
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!*.env.example
+!rdpgw.yaml.example
 
 # SSL/TLS certificates and keys
 *.pem

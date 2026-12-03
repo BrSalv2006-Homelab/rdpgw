@@ -1,0 +1,19 @@
+services:
+  rdpgw:
+    container_name: rdpgw
+    image: ghcr.io/brsalv2006-homelab/rdpgw:latest
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro
+      - ./default.rdp:/opt/rdpgw/default.rdp:ro
+    labels:
+      caddy: http://rdpgw.example.com
+      caddy.reverse_proxy: "host.docker.internal:8101"
+      caddy.reverse_proxy.header_up: "X-Real-IP {http.request.header.CF-Connecting-IP}"
+      homepage.group: "Core Infrastructure"
+      homepage.name: "RDP Gateway"
+      homepage.icon: "mdi-remote-desktop"
+      homepage.href: "https://rdpgw.example.com"
+      homepage.description: "Remote Desktop Tunnel"
+      homepage.showStats: "true"

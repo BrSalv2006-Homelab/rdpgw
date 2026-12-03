@@ -1,0 +1,41 @@
+Server:
+  Authentication:
+    - openid
+  Port: 8101
+  Tls: disable
+  GatewayAddress: "rdpgw.example.com"
+  Hosts:
+    - 192.168.1.100:3389
+  SessionStore: cookie
+  SessionKey: "replace-with-32-char-session-key"
+  SessionEncryptionKey: "replace-with-32-char-encrypt-key"
+  TrustedProxies:
+    - 127.0.0.1/32
+    - ::1/128
+    - 100.64.0.0/10
+    - 172.16.0.0/12
+    - 192.168.1.0/24
+
+Caps:
+  TokenAuth: true
+  IdleTimeout: 120
+  EnableClipboard: true
+  EnableDrive: true
+  EnablePrinter: false
+  EnablePort: false
+  EnablePnp: false
+
+Client:
+  defaults: /opt/rdpgw/default.rdp
+  NoUsername: true
+
+Security:
+  PAATokenEncryptionKey: "replace-with-32-char-paa-enc-key"
+  PAATokenSigningKey: "replace-with-32-char-paa-sig-key"
+  VerifyClientIp: false
+
+OpenId:
+  ProviderUrl: "https://accounts.google.com"
+  ClientId: "your-oidc-client-id.apps.googleusercontent.com"
+  ClientSecret: "replace-with-your-oidc-client-secret"
+  UsernameClaim: "email"
