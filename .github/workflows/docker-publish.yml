@@ -3,8 +3,6 @@ name: Build and Push ARM64 Image
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +34,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/brsalv2006-homelab/rdpgw
+          images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest
             type=sha,prefix=sha-
@@ -49,7 +47,6 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          no-cache: ${{ github.event_name == 'schedule' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

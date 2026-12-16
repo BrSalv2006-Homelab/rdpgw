@@ -1,5 +1,5 @@
 # Stage 1: Build binaries
-FROM golang:1.27-alpine3.24 AS builder
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /app/bin/rdpgw ./cmd/rd
     CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /app/bin/rdpgw-auth ./cmd/auth
 
 # Stage 2: Runtime image
-FROM alpine:3.24 AS runner
+FROM alpine:3.24.4 AS runner
 
 WORKDIR /opt/rdpgw
 
