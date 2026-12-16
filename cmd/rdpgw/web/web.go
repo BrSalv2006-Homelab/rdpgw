@@ -12,18 +12,18 @@ import (
 	"html/template"
 	"log"
 	rnd "math/rand"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/andrewheberle/rdpsign"
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/rdp"
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/security"
 )
 
 type TokenGeneratorFunc func(context.Context, string, string) (string, error)
@@ -39,6 +39,10 @@ type Config struct {
 	Hosts              []string
 	HostSelection      string
 	GatewayAddress     *url.URL
+	// GatewayAddressIPv4 and GatewayAddressIPv6, when set, replace
+	// GatewayAddress in rdp files downloaded over that address family
+	GatewayAddressIPv4 *url.URL
+	GatewayAddressIPv6 *url.URL
 	RdpOpts            RdpOpts
 	TemplateFile       string
 	RdpSigningCert     string
@@ -100,6 +104,8 @@ type Handler struct {
 	queryInfo          QueryInfoFunc
 	queryTokenIssuer   string
 	gatewayAddress     *url.URL
+	gatewayAddressIPv4 *url.URL
+	gatewayAddressIPv6 *url.URL
 	hosts              []string
 	hostSelection      string
 	rdpOpts            RdpOpts
@@ -108,88 +114,7 @@ type Handler struct {
 	templatesPath      string
 	webConfig          *WebConfig
 	htmlTemplate       *template.Template
-	destPolicy         destinationPolicy
-}
-
-// destinationPolicy gates the host strings accepted in `any` host-selection
-// mode. With `signed` / `unsigned` / `roundrobin` the operator curates the
-// hosts list; with `any` the value comes from the request, so the gateway
-// must ensure it isn't being asked to act as a TCP relay against an
-// internal-only target.
-type destinationPolicy struct {
-	allowedPorts             map[int]struct{}
-	allowPrivateDestinations bool
-}
-
-func newDestinationPolicy(allowedPorts []int, allowPrivate bool) destinationPolicy {
-	if len(allowedPorts) == 0 {
-		allowedPorts = []int{3389}
-	}
-	set := make(map[int]struct{}, len(allowedPorts))
-	for _, p := range allowedPorts {
-		set[p] = struct{}{}
-	}
-	return destinationPolicy{
-		allowedPorts:             set,
-		allowPrivateDestinations: allowPrivate,
-	}
-}
-
-// allow validates a host:port (or bare host) string against the policy.
-// Returns nil if the destination is acceptable, an error otherwise. The
-// zero-value policy is treated as the secure default ({3389}, public-only).
-func (p destinationPolicy) allow(hostport string) error {
-	host, port, err := net.SplitHostPort(hostport)
-	if err != nil {
-		// no port present -- assume the protocol default
-		host = hostport
-		port = "3389"
-	}
-	portNum, err := strconv.Atoi(port)
-	if err != nil {
-		return fmt.Errorf("invalid port %q in %q", port, hostport)
-	}
-	allowedPorts := p.allowedPorts
-	if len(allowedPorts) == 0 {
-		allowedPorts = map[int]struct{}{3389: {}}
-	}
-	if _, ok := allowedPorts[portNum]; !ok {
-		return fmt.Errorf("port %d not in allow-list", portNum)
-	}
-
-	if p.allowPrivateDestinations {
-		return nil
-	}
-
-	if ip := net.ParseIP(host); ip != nil {
-		return checkPublicIP(host, ip)
-	}
-	addrs, err := net.LookupIP(host)
-	if err != nil {
-		return fmt.Errorf("cannot resolve %q: %s", host, err)
-	}
-	for _, ip := range addrs {
-		if err := checkPublicIP(host, ip); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func checkPublicIP(host string, ip net.IP) error {
-	switch {
-	case ip.IsLoopback():
-		return fmt.Errorf("destination %q (%s) is loopback", host, ip)
-	case ip.IsPrivate():
-		return fmt.Errorf("destination %q (%s) is in a private range", host, ip)
-	case ip.IsLinkLocalUnicast():
-		return fmt.Errorf("destination %q (%s) is link-local", host, ip)
-	case ip.IsUnspecified():
-		return fmt.Errorf("destination %q (%s) is unspecified", host, ip)
-	case ip.IsMulticast():
-		return fmt.Errorf("destination %q (%s) is multicast", host, ip)
-	}
-	return nil
+	destPolicy         security.DestinationPolicy
 }
 
 func (c *Config) NewHandler() *Handler {
@@ -204,12 +129,14 @@ func (c *Config) NewHandler() *Handler {
 		queryInfo:          c.QueryInfo,
 		queryTokenIssuer:   c.QueryTokenIssuer,
 		gatewayAddress:     c.GatewayAddress,
+		gatewayAddressIPv4: c.GatewayAddressIPv4,
+		gatewayAddressIPv6: c.GatewayAddressIPv6,
 		hosts:              c.Hosts,
 		hostSelection:      c.HostSelection,
 		rdpOpts:            c.RdpOpts,
 		rdpDefaults:        c.TemplateFile,
 		templatesPath:      c.TemplatesPath,
-		destPolicy:         newDestinationPolicy(c.AllowedDestinationPorts, c.AllowPrivateDestinations),
+		destPolicy:         security.NewDestinationPolicy(c.AllowedDestinationPorts, c.AllowPrivateDestinations),
 	}
 
 	// set up RDP signer if config values are set
@@ -496,7 +423,7 @@ func (h *Handler) getHost(ctx context.Context, u *url.URL) (string, error) {
 		if !ok {
 			return "", errors.New("invalid query parameter")
 		}
-		if err := h.destPolicy.allow(hosts[0]); err != nil {
+		if err := h.destPolicy.Allow(hosts[0]); err != nil {
 			log.Printf("rejecting `any` destination %q: %s", hosts[0], err)
 			return "", fmt.Errorf("destination not allowed: %s", err)
 		}
@@ -504,6 +431,25 @@ func (h *Handler) getHost(ctx context.Context, u *url.URL) (string, error) {
 	default:
 		return h.selectRandomHost(), nil
 	}
+}
+
+// gatewayHostFor returns the gateway host for the rdp file of a client.
+// The PAA token is bound to the address that downloads the file
+// (Security.VerifyClientIp). A dual-stack client can download over IPv6
+// and then connect over IPv4, which the gateway refuses. A gateway name
+// for the download family keeps the client on that family.
+func (h *Handler) gatewayHostFor(clientIp string) string {
+	switch clientip.FamilyOf(clientIp) {
+	case clientip.IPv4:
+		if h.gatewayAddressIPv4 != nil {
+			return h.gatewayAddressIPv4.Host
+		}
+	case clientip.IPv6:
+		if h.gatewayAddressIPv6 != nil {
+			return h.gatewayAddressIPv6.Host
+		}
+	}
+	return h.gatewayAddress.Host
 }
 
 func (h *Handler) HandleDownload(w http.ResponseWriter, r *http.Request) {
@@ -607,7 +553,8 @@ func (h *Handler) HandleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Settings.FullAddress = host
-	d.Settings.GatewayHostname = h.gatewayAddress.Host
+	clientIp, _ := id.GetAttribute(identity.AttrClientIp).(string)
+	d.Settings.GatewayHostname = h.gatewayHostFor(clientIp)
 	d.Settings.GatewayCredentialsSource = rdp.SourceCookie
 	d.Settings.GatewayAccessToken = token
 	d.Settings.GatewayCredentialMethod = 1

@@ -84,17 +84,19 @@ func main() {
 	conf = config.Load(opts.ConfigFile)
 
 	// set callback url and external advertised gateway address
-	url, err := url.Parse(conf.Server.GatewayAddress)
+	url, err := config.ParseGatewayAddress(conf.Server.GatewayAddress)
 	if err != nil {
-		log.Printf("Cannot parse server gateway address %s due to %s", url, err)
-	}
-	if url.Scheme == "" {
-		url.Scheme = "https"
+		log.Fatalf("Cannot parse server gateway address %s due to %s", conf.Server.GatewayAddress, err)
 	}
 	url.Path = "callback"
+	gatewayIPv4, gatewayIPv6, err := conf.FamilyGatewayAddresses()
+	if err != nil {
+		log.Fatalf("%s", err)
+	}
 
 	// set security options
 	security.VerifyClientIP = conf.Security.VerifyClientIp
+	security.FamilyGatewayAddresses = gatewayIPv4 != nil || gatewayIPv6 != nil
 	security.SigningKey = []byte(conf.Security.PAATokenSigningKey)
 	security.EncryptionKey = []byte(conf.Security.PAATokenEncryptionKey)
 	security.UserEncryptionKey = []byte(conf.Security.UserTokenEncryptionKey)
@@ -102,6 +104,8 @@ func main() {
 	security.QuerySigningKey = []byte(conf.Security.QueryTokenSigningKey)
 	security.HostSelection = conf.Server.HostSelection
 	security.Hosts = conf.Server.Hosts
+	security.Destinations = security.NewDestinationPolicy(
+		conf.Server.AllowedDestinationPorts, conf.Server.AllowPrivateDestinations)
 
 	// init session store
 	web.InitStore([]byte(conf.Server.SessionKey),
@@ -126,6 +130,8 @@ func main() {
 			OverridableRdpKeys: conf.Client.RdpOverridableKeys,
 		},
 		GatewayAddress:           url,
+		GatewayAddressIPv4:       gatewayIPv4,
+		GatewayAddressIPv6:       gatewayIPv6,
 		TemplateFile:             conf.Client.Defaults,
 		RdpSigningCert:           conf.Client.SigningCert,
 		RdpSigningKey:            conf.Client.SigningKey,
@@ -181,7 +187,7 @@ func main() {
 
 			certMgr := autocert.Manager{
 				Prompt:     autocert.AcceptTOS,
-				HostPolicy: autocert.HostWhitelist(url.Host),
+				HostPolicy: autocert.HostWhitelist(hostnames(url, gatewayIPv4, gatewayIPv6)...),
 				Cache:      autocert.DirCache("/tmp/rdpgw"),
 			}
 			cfg.GetCertificate = certMgr.GetCertificate
@@ -208,6 +214,10 @@ func main() {
 		TokenAuth:     conf.Caps.TokenAuth,
 		ReceiveBuf:    conf.Server.ReceiveBuf,
 		SendBuf:       conf.Server.SendBuf,
+	}
+
+	if conf.Server.HostSelection == "any" {
+		gw.Dial = security.Destinations.Dial
 	}
 
 	if conf.Caps.TokenAuth {
@@ -300,20 +310,19 @@ func main() {
 	// ntlm
 	if conf.Server.NtlmEnabled() {
 		log.Printf("enabling NTLM authentication")
-		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
-		rdp.NewRoute().HeadersRegexp("Authorization", "NTLM").HandlerFunc(ntlm.NTLMAuth(gw.HandleGatewayProtocol))
-		rdp.NewRoute().HeadersRegexp("Authorization", "Negotiate").HandlerFunc(ntlm.NTLMAuth(gw.HandleGatewayProtocol))
-		auth.Register([]string{`NTLM`, `Negotiate`}, func(r *http.Request) bool {
-			return r.Header.Get("Sec-WebSocket-Protocol") != "binary" // rdp client for ios is incompatible with this NTLM method.
-		})
+		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
+		ntlmHandler := ntlm.NTLMAuth(gw.HandleGatewayProtocol)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNTLM)).HandlerFunc(ntlmHandler)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNegotiate)).HandlerFunc(ntlmHandler)
+		auth.RegisterNTLM()
 	}
 
 	// basic auth
 	if conf.Server.BasicAuthEnabled() {
 		log.Printf("enabling basic authentication")
-		q := web.BasicAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
-		rdp.NewRoute().HeadersRegexp("Authorization", "Basic").HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
-		auth.Register([]string{`Basic realm="restricted", charset="UTF-8"`}, nil)
+		q := web.BasicAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeBasic)).HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
+		auth.RegisterBasic()
 	}
 
 	// spnego / kerberos
@@ -323,7 +332,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Cannot load keytab: %s", err)
 		}
-		rdp.NewRoute().HeadersRegexp("Authorization", "Negotiate").Handler(
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNegotiate)).Handler(
 			spnego.SPNEGOKRB5Authenticate(web.TransposeSPNEGOContext(http.HandlerFunc(gw.HandleGatewayProtocol)),
 				keytab,
 				service.Logger(log.Default())))
@@ -331,7 +340,7 @@ func main() {
 		// kdcproxy
 		k := kdcproxy.InitKdcProxy(conf.Kerberos.Krb5Conf)
 		r.HandleFunc(kdcProxyEndPoint, k.Handler).Methods("POST")
-		auth.Register([]string{"Negotiate"}, nil)
+		auth.RegisterKerberos()
 	}
 
 	// setup server
@@ -350,4 +359,17 @@ func main() {
 	if err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
+}
+
+// hostnames returns the host names, without port, of the addresses that
+// are set. IP literals are left out: ACME cannot issue certificates for
+// them.
+func hostnames(addresses ...*url.URL) []string {
+	var names []string
+	for _, u := range addresses {
+		if u != nil && net.ParseIP(u.Hostname()) == nil {
+			names = append(names, u.Hostname())
+		}
+	}
+	return names
 }
