@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /app/bin/rdpgw ./cmd/rd
     CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /app/bin/rdpgw-auth ./cmd/auth
 
 # Stage 2: Runtime image
-FROM alpine:3.24.4 AS runner
+FROM alpine:3.25.0 AS runner
 
 WORKDIR /opt/rdpgw
 
