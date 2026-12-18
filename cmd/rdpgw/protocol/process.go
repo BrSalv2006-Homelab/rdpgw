@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"strconv"
@@ -242,20 +241,18 @@ func (p *Processor) matchAuth(clientAuthCaps uint16) (caps uint16, err error) {
 }
 
 func (p *Processor) tunnelRequest(data []byte) (caps uint32, cookie string) {
-	var fields uint16
+	if len(data) < 8 {
+		return
+	}
+	caps = binary.LittleEndian.Uint32(data[0:4])
+	fields := binary.LittleEndian.Uint16(data[4:6])
 
-	r := bytes.NewReader(data)
-
-	binary.Read(r, binary.LittleEndian, &caps)
-	binary.Read(r, binary.LittleEndian, &fields)
-	r.Seek(2, io.SeekCurrent)
-
-	if fields == HTTP_TUNNEL_PACKET_FIELD_PAA_COOKIE {
-		var size uint16
-		binary.Read(r, binary.LittleEndian, &size)
-		cookieB := make([]byte, size)
-		r.Read(cookieB)
-		cookie, _ = DecodeUTF16(cookieB)
+	if fields == HTTP_TUNNEL_PACKET_FIELD_PAA_COOKIE && len(data) >= 10 {
+		size := int(binary.LittleEndian.Uint16(data[8:10]))
+		if size > len(data)-10 {
+			size = len(data) - 10
+		}
+		cookie, _ = DecodeUTF16(data[10 : 10+size])
 	}
 	return
 }
@@ -277,13 +274,14 @@ func (p *Processor) tunnelResponse(errorCode int) []byte {
 }
 
 func (p *Processor) tunnelAuthRequest(data []byte) string {
-	buf := bytes.NewReader(data)
-
-	var size uint16
-	binary.Read(buf, binary.LittleEndian, &size)
-	clData := make([]byte, size)
-	binary.Read(buf, binary.LittleEndian, &clData)
-	clientName, _ := DecodeUTF16(clData)
+	if len(data) < 2 {
+		return ""
+	}
+	size := int(binary.LittleEndian.Uint16(data[:2]))
+	if size > len(data)-2 {
+		size = len(data) - 2
+	}
+	clientName, _ := DecodeUTF16(data[2 : 2+size])
 
 	return clientName
 }
@@ -307,23 +305,15 @@ func (p *Processor) tunnelAuthResponse(errorCode int) []byte {
 }
 
 func (p *Processor) channelRequest(data []byte) (server string, port uint16) {
-	buf := bytes.NewReader(data)
-
-	var resourcesSize byte
-	var alternative byte
-	var protocol uint16
-	var nameSize uint16
-
-	binary.Read(buf, binary.LittleEndian, &resourcesSize)
-	binary.Read(buf, binary.LittleEndian, &alternative)
-	binary.Read(buf, binary.LittleEndian, &port)
-	binary.Read(buf, binary.LittleEndian, &protocol)
-	binary.Read(buf, binary.LittleEndian, &nameSize)
-
-	nameData := make([]byte, nameSize)
-	binary.Read(buf, binary.LittleEndian, &nameData)
-
-	server, _ = DecodeUTF16(nameData)
+	if len(data) < 8 {
+		return
+	}
+	port = binary.LittleEndian.Uint16(data[2:4])
+	nameSize := int(binary.LittleEndian.Uint16(data[6:8]))
+	if nameSize > len(data)-8 {
+		nameSize = len(data) - 8
+	}
+	server, _ = DecodeUTF16(data[8 : 8+nameSize])
 
 	return
 }

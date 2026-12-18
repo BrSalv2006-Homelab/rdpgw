@@ -139,14 +139,14 @@ func forward(in net.Conn, tunnel *Tunnel) {
 
 // receive data received from the gateway client, unwrap and forward the remote desktop server
 func receive(data []byte, out net.Conn) {
-	buf := bytes.NewReader(data)
-
-	var cblen uint16
-	binary.Read(buf, binary.LittleEndian, &cblen)
-	pkt := make([]byte, cblen)
-	binary.Read(buf, binary.LittleEndian, &pkt)
-
-	out.Write(pkt)
+	if len(data) < 2 {
+		return
+	}
+	cblen := int(binary.LittleEndian.Uint16(data[:2]))
+	if cblen > len(data)-2 {
+		cblen = len(data) - 2
+	}
+	out.Write(data[2 : 2+cblen])
 }
 
 // wrapSyscallError takes an error and a syscall name. If the error is
