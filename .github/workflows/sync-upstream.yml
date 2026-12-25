@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-26.04-arm
     steps:
       - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -60,7 +60,7 @@ jobs:
 
       - name: Set up Go
         if: steps.fetch.outputs.behind != '0' && steps.merge.outputs.conflict != 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
