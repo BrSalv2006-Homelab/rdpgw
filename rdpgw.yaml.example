@@ -1,6 +1,7 @@
 Server:
   Authentication:
     - openid
+  # Prefer binding to 127.0.0.1:8101 when running with host networking, or attach to caddy_network.
   Port: 8101
   Tls: disable
   GatewayAddress: "rdpgw.example.com"
@@ -12,9 +13,8 @@ Server:
   TrustedProxies:
     - 127.0.0.1/32
     - ::1/128
-    - 100.64.0.0/10
     - 172.16.0.0/12
-    - 192.168.1.0/24
+    # Add 100.64.0.0/10 only if proxying through Tailscale.
 
 Caps:
   TokenAuth: true

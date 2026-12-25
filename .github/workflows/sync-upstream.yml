@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   actions: write
+  issues: write
 
 concurrency:
   group: sync-upstream
@@ -18,7 +19,7 @@ jobs:
     runs-on: ubuntu-26.04-arm
     steps:
       - name: Checkout main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
@@ -33,31 +34,45 @@ jobs:
           echo "Commits behind upstream/master: $BEHIND"
 
       - name: Merge upstream/master
+        id: merge
         if: steps.fetch.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git merge upstream/master --no-edit; then
-            echo "::error::Merge conflict detected when syncing bolkedebruin/rdpgw:master into main. Please resolve conflicts manually."
+            echo "::warning::Merge conflict detected when syncing bolkedebruin/rdpgw:master into main."
             git merge --abort
-            exit 1
+            ISSUE_TITLE="Upstream sync requires manual merge"
+            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n1)
+            if [ -z "$EXISTING" ]; then
+              gh issue create --repo "${{ github.repository }}" \
+                --title "$ISSUE_TITLE" \
+                --body "Automated sync from \`bolkedebruin/rdpgw:master\` encountered merge conflicts and was aborted. Please merge upstream manually and close this issue."
+            else
+              echo "Issue #$EXISTING already open; skipping duplicate creation."
+            fi
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
-        if: steps.fetch.outputs.behind != '0'
-        uses: actions/setup-go@v7
+        if: steps.fetch.outputs.behind != '0' && steps.merge.outputs.conflict != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
 
       - name: Install PAM headers and run unit tests
-        if: steps.fetch.outputs.behind != '0'
+        if: steps.fetch.outputs.behind != '0' && steps.merge.outputs.conflict != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libpam0g-dev
           go test ./...
 
       - name: Push synced main
-        if: steps.fetch.outputs.behind != '0'
+        if: steps.fetch.outputs.behind != '0' && steps.merge.outputs.conflict != 'true'
         run: |
           if ! git push origin main; then
             echo "::error::Failed to push synced main. If upstream modified .github/workflows/*, GITHUB_TOKEN cannot push workflow changes and you will need to sync manually."
@@ -65,7 +80,7 @@ jobs:
           fi
 
       - name: Trigger Docker publish
-        if: steps.fetch.outputs.behind != '0'
+        if: steps.fetch.outputs.behind != '0' && steps.merge.outputs.conflict != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run docker-publish.yml --ref main
+        run: gh workflow run docker-publish.yml --repo "${{ github.repository }}" --ref main

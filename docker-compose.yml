@@ -3,6 +3,12 @@ services:
     container_name: rdpgw
     image: ghcr.io/brsalv2006-homelab/rdpgw:latest
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # For tighter isolation, consider binding to 127.0.0.1:8101 (e.g. Server.BindAddress: 127.0.0.1)
+    # or attaching rdpgw to the external caddy_network instead of network_mode: host.
     network_mode: host
     volumes:
       - ./rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro
