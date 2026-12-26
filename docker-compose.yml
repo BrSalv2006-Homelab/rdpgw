@@ -3,6 +3,7 @@ services:
     container_name: rdpgw
     image: ghcr.io/brsalv2006-homelab/rdpgw:latest
     restart: unless-stopped
+    mem_limit: 128m
     cap_drop:
       - ALL
     security_opt:
